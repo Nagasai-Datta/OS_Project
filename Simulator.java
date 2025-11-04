@@ -1,23 +1,28 @@
 import java.util.*;
 import java.util.stream.Collectors;
 
-//  * COMPONENT 1: The Task Data Class (Task.java) *
-
+/**
+ * ---------------------------------------------------------------
+ * COMPONENT 1: The Task Data Class (Task.java)
+ * ---------------------------------------------------------------
+ * Holds all properties and state for a single task.
+ */
 class Task {
     String id;
     int arrivalTime;
-    int burstTime;
+    int burstTime; // The original execution time
     int priority;
-    int period;
-    int deadline;
+    int period; // For RMS/EDF
+    int deadline; // Relative deadline, for RMS/EDF
 
     // --- Simulation state variables ---
     int remainingBurstTime;
-    int nextReadyTime;
-    int absoluteDeadline;
+    int nextReadyTime; // For periodic tasks
+    int absoluteDeadline; // For EDF/RMS
     int waitTime;
     int completionTime;
 
+    // Constructor for Aperiodic Tasks (Priority, RR)
     public Task(String id, int arrivalTime, int burstTime, int priority) {
         this.id = id;
         this.arrivalTime = arrivalTime;
@@ -29,20 +34,23 @@ class Task {
         this.deadline = 0;
     }
 
+    // Constructor for Periodic Tasks (RMS, EDF)
     public Task(String id, int arrivalTime, int burstTime, int period, int deadline) {
         this.id = id;
         this.arrivalTime = arrivalTime;
         this.burstTime = burstTime;
         this.period = period;
         this.deadline = deadline;
-        this.priority = 0;
+        this.priority = 0; // Not used by RMS/EDF
 
+        // Initial state
         this.remainingBurstTime = burstTime;
         this.nextReadyTime = arrivalTime;
         this.absoluteDeadline = arrivalTime + deadline;
         this.waitTime = 0;
     }
 
+    // Copy constructor to create new instances (e.g., for periodic tasks)
     public Task(Task other) {
         this.id = other.id;
         this.arrivalTime = other.arrivalTime;
@@ -57,9 +65,10 @@ class Task {
         this.waitTime = 0;
     }
 
+    // Special copy for a new periodic instance
     public Task newPeriodicInstance(int currentTime) {
         Task t = new Task(this);
-        t.arrivalTime = currentTime;
+        t.arrivalTime = currentTime; // The arrival time of this *instance*
         t.remainingBurstTime = t.burstTime;
         t.nextReadyTime = currentTime + t.period;
         t.absoluteDeadline = currentTime + t.deadline;
@@ -73,8 +82,12 @@ class Task {
     }
 }
 
-// * COMPONENT 2: The SimulationResult Class (SimulationResult.java)
-
+/**
+ * ---------------------------------------------------------------
+ * COMPONENT 2: The SimulationResult Class (SimulationResult.java)
+ * ---------------------------------------------------------------
+ * Holds the final metrics from a simulation run.
+ */
 class SimulationResult {
     String algorithmName;
     String scenarioName;
@@ -98,8 +111,13 @@ class SimulationResult {
         return (totalTasksCompleted == 0) ? 0 : totalTurnaroundTime / totalTasksCompleted;
     }
 }
-// * COMPONENT 3: The Scheduler Interface (IScheduler.java)
 
+/**
+ * ---------------------------------------------------------------
+ * COMPONENT 3: The Scheduler Interface (IScheduler.java)
+ * ---------------------------------------------------------------
+ * Defines the contract for all schedulers.
+ */
 interface IScheduler {
     /**
      * Runs a simulation of the scheduling algorithm.
@@ -110,15 +128,20 @@ interface IScheduler {
     SimulationResult runSimulation(List<Task> tasks, int simulationTime);
 }
 
-// * COMPONENT 4a: PriorityScheduler.java (Preemptive)
-
+/**
+ * ---------------------------------------------------------------
+ * COMPONENT 4a: PriorityScheduler.java (Preemptive)
+ * ---------------------------------------------------------------
+ */
 class PriorityScheduler implements IScheduler {
     @Override
     public SimulationResult runSimulation(List<Task> tasks, int simulationTime) {
         System.out.println("--- Running Preemptive Priority Scheduling ---");
 
+        // Lower number = higher priority
         PriorityQueue<Task> readyQueue = new PriorityQueue<>(Comparator.comparingInt(t -> t.priority));
 
+        // Create deep copies of the task list to not mutate the original
         List<Task> taskList = tasks.stream().map(Task::new).collect(Collectors.toList());
         SimulationResult result = new SimulationResult("Priority", "Aperiodic");
 
@@ -132,8 +155,10 @@ class PriorityScheduler implements IScheduler {
         System.out.println("Time | Task Running | Ready Queue (Task[Priority])");
         System.out.println("-----|--------------|------------------------------");
 
+        // Run until all tasks are completed, even if it exceeds simulationTime
         while (completedTasks.size() < taskList.size()) {
 
+            // 1. Add new tasks that have arrived
             Iterator<Task> iterator = tasksToArrive.iterator();
             while (iterator.hasNext()) {
                 Task t = iterator.next();
@@ -144,6 +169,7 @@ class PriorityScheduler implements IScheduler {
                 }
             }
 
+            // 2. Check if the running task should be preempted
             if (runningTask != null && !readyQueue.isEmpty() && readyQueue.peek().priority < runningTask.priority) {
                 System.out.println("     | PREEMPTION: " + readyQueue.peek().id + " (P" + readyQueue.peek().priority +
                         ") preempts " + runningTask.id + " (P" + runningTask.priority + ")");
@@ -151,21 +177,26 @@ class PriorityScheduler implements IScheduler {
                 runningTask = null;
             }
 
+            // 3. If CPU is idle, get the highest priority task
             if (runningTask == null && !readyQueue.isEmpty()) {
                 runningTask = readyQueue.poll();
             }
 
+            // 4. Update metrics based on context switch
+            // A switch from null to a task is also a context switch.
             if (runningTask != previousTask) {
                 result.totalContextSwitches++;
                 previousTask = runningTask;
             }
 
+            // 5. Simulate one time unit
             String queueStr = readyQueue.stream().map(t -> t.id + "[" + t.priority + "]")
                     .collect(Collectors.joining(", "));
             if (runningTask != null) {
                 System.out.printf("%-5d| %-12s | %s%n", currentTime, "Running: " + runningTask.id, queueStr);
                 runningTask.remainingBurstTime--;
 
+                // 6. Handle task completion
                 if (runningTask.remainingBurstTime == 0) {
                     System.out.println(
                             "     | *** Task " + runningTask.id + " completed at " + (currentTime + 1) + " ***");
@@ -184,6 +215,7 @@ class PriorityScheduler implements IScheduler {
                 result.cpuIdleTime++;
             }
 
+            // 7. Update wait time for all tasks in the ready queue
             for (Task t : readyQueue) {
                 t.waitTime++;
             }
@@ -191,6 +223,7 @@ class PriorityScheduler implements IScheduler {
             currentTime++;
         }
 
+        // Final metrics
         result.totalTasksCompleted = completedTasks.size();
         System.out.println("--- Priority Scheduling Complete ---");
         System.out.printf("     Summary: Ctx Switches: %d, CPU Idle: %d, Avg Wait: %.2f%n%n",
@@ -199,8 +232,11 @@ class PriorityScheduler implements IScheduler {
     }
 }
 
-// * COMPONENT 4b: RoundRobinScheduler.java
-
+/**
+ * ---------------------------------------------------------------
+ * COMPONENT 4b: RoundRobinScheduler.java
+ * ---------------------------------------------------------------
+ */
 class RoundRobinScheduler implements IScheduler {
     private int timeQuantum = 3; // Set time quantum
 
@@ -225,6 +261,7 @@ class RoundRobinScheduler implements IScheduler {
 
         while (completedTasks.size() < taskList.size()) {
 
+            // 1. Add new tasks that have arrived
             Iterator<Task> iterator = tasksToArrive.iterator();
             while (iterator.hasNext()) {
                 Task t = iterator.next();
@@ -235,22 +272,26 @@ class RoundRobinScheduler implements IScheduler {
                 }
             }
 
+            // 2. If CPU is idle, get next task
             if (runningTask == null && !readyQueue.isEmpty()) {
                 runningTask = readyQueue.poll();
-                quantumClock = 0;
+                quantumClock = 0; // Reset quantum
             }
 
+            // 3. Update context switch metric
             if (runningTask != previousTask) {
                 result.totalContextSwitches++;
                 previousTask = runningTask;
             }
 
+            // 4. Simulate one time unit
             String queueStr = readyQueue.stream().map(t -> t.id).collect(Collectors.joining(", "));
             if (runningTask != null) {
                 System.out.printf("%-5d| %-12s | %s%n", currentTime, "Running: " + runningTask.id, queueStr);
                 runningTask.remainingBurstTime--;
                 quantumClock++;
 
+                // 5. Handle task completion
                 if (runningTask.remainingBurstTime == 0) {
                     System.out.println(
                             "     | *** Task " + runningTask.id + " completed at " + (currentTime + 1) + " ***");
@@ -264,10 +305,10 @@ class RoundRobinScheduler implements IScheduler {
                     completedTasks.add(runningTask);
                     runningTask = null;
                 }
-
+                // 6. Handle quantum expiry
                 else if (quantumClock == timeQuantum) {
                     System.out.println("     | QUANTUM EXPIRED. Task " + runningTask.id + " moved to back of queue.");
-                    readyQueue.add(runningTask);
+                    readyQueue.add(runningTask); // Add back to queue
                     runningTask = null;
                 }
 
@@ -276,6 +317,7 @@ class RoundRobinScheduler implements IScheduler {
                 result.cpuIdleTime++;
             }
 
+            // 7. Update wait time for all tasks in the ready queue
             for (Task t : readyQueue) {
                 t.waitTime++;
             }
@@ -283,6 +325,7 @@ class RoundRobinScheduler implements IScheduler {
             currentTime++;
         }
 
+        // Final metrics
         result.totalTasksCompleted = completedTasks.size();
         System.out.println("--- Round Robin Scheduling Complete ---");
         System.out.printf("     Summary: Ctx Switches: %d, CPU Idle: %d, Avg Wait: %.2f%n%n",
@@ -291,10 +334,14 @@ class RoundRobinScheduler implements IScheduler {
     }
 }
 
-// * COMPONENT 4c: RMSScheduler.java (Rate Monotonic)
-
+/**
+ * ---------------------------------------------------------------
+ * COMPONENT 4c: RMSScheduler.java (Rate Monotonic)
+ * ---------------------------------------------------------------
+ */
 class RMSScheduler implements IScheduler {
 
+    // Comparator for RMS: Shortest Period = Highest Priority
     private Comparator<Task> rmsComparator = Comparator.comparingInt(t -> t.period);
 
     @Override
@@ -316,15 +363,17 @@ class RMSScheduler implements IScheduler {
 
         while (currentTime < simulationTime) {
 
+            // 1. Add new periodic instances that have arrived
             for (Task t : periodicTaskTemplates) {
                 if (currentTime == t.nextReadyTime) {
                     System.out.println("     | Task " + t.id + " (P:" + t.period + ", D:" + (currentTime + t.deadline)
                             + ") arrived.");
                     readyQueue.add(t.newPeriodicInstance(currentTime));
-                    t.nextReadyTime += t.period;
+                    t.nextReadyTime += t.period; // Set next arrival for the template
                 }
             }
 
+            // 2. Check for preemption
             if (runningTask != null && !readyQueue.isEmpty()
                     && rmsComparator.compare(readyQueue.peek(), runningTask) < 0) {
                 System.out.println("     | PREEMPTION: " + readyQueue.peek().id + " (P" + readyQueue.peek().period +
@@ -333,21 +382,25 @@ class RMSScheduler implements IScheduler {
                 runningTask = null;
             }
 
+            // 3. If CPU is idle, get highest priority (shortest period) task
             if (runningTask == null && !readyQueue.isEmpty()) {
                 runningTask = readyQueue.poll();
             }
 
+            // 4. Update context switch metric
             if (runningTask != previousTask) {
                 result.totalContextSwitches++;
                 previousTask = runningTask;
             }
 
+            // 5. Simulate one time unit
             String queueStr = readyQueue.stream().map(t -> t.id + "[" + t.period + "]")
                     .collect(Collectors.joining(", "));
             if (runningTask != null) {
                 System.out.printf("%-5d| %-12s | %s%n", currentTime, "Running: " + runningTask.id, queueStr);
                 runningTask.remainingBurstTime--;
 
+                // 6. Handle task instance completion
                 if (runningTask.remainingBurstTime == 0) {
                     runningTask.completionTime = currentTime + 1;
                     int turnaround = runningTask.completionTime - runningTask.arrivalTime;
@@ -357,6 +410,7 @@ class RMSScheduler implements IScheduler {
                     result.totalWaitTime += runningTask.waitTime;
                     completedInstances.add(runningTask);
 
+                    // *** CORRECTED DEADLINE CHECK ***
                     if (runningTask.completionTime > runningTask.absoluteDeadline) {
                         result.totalDeadlineMisses++;
                         System.out.println("     | !!! DEADLINE MISS: " + runningTask.id + " completed at "
@@ -373,10 +427,13 @@ class RMSScheduler implements IScheduler {
                 result.cpuIdleTime++;
             }
 
+            // 7. Update wait time for all tasks in the ready queue
             for (Task t : readyQueue) {
                 t.waitTime++;
             }
 
+            // 8. Check for deadline misses for tasks still in queue or running
+            // This is a more robust check for any task that hits its deadline
             Iterator<Task> itr = readyQueue.iterator();
             while (itr.hasNext()) {
                 Task t = itr.next();
@@ -384,19 +441,20 @@ class RMSScheduler implements IScheduler {
                     result.totalDeadlineMisses++;
                     System.out.println(
                             "     | !!! DEADLINE MISS: " + t.id + " (in queue) missed deadline " + t.absoluteDeadline);
-                    itr.remove();
+                    itr.remove(); // Remove task that missed deadline
                 }
             }
             if (runningTask != null && runningTask.absoluteDeadline == currentTime) {
                 result.totalDeadlineMisses++;
                 System.out.println("     | !!! DEADLINE MISS: " + runningTask.id + " (running) missed deadline "
                         + runningTask.absoluteDeadline);
-                runningTask = null;
+                runningTask = null; // Task fails
             }
 
             currentTime++;
         }
 
+        // Final metrics
         result.totalTasksCompleted = completedInstances.size();
         System.out.println("--- RMS Simulation Complete ---");
         System.out.printf("     Summary: Ctx Switches: %d, CPU Idle: %d, Avg Wait: %.2f, Deadlines Missed: %d%n%n",
@@ -406,10 +464,14 @@ class RMSScheduler implements IScheduler {
     }
 }
 
-// * COMPONENT 4d: EDFScheduler.java (Earliest Deadline First)
-
+/**
+ * ---------------------------------------------------------------
+ * COMPONENT 4d: EDFScheduler.java (Earliest Deadline First)
+ * ---------------------------------------------------------------
+ */
 class EDFScheduler implements IScheduler {
 
+    // Comparator for EDF: Earliest Absolute Deadline = Highest Priority
     private Comparator<Task> edfComparator = Comparator.comparingInt(t -> t.absoluteDeadline);
 
     @Override
@@ -431,15 +493,17 @@ class EDFScheduler implements IScheduler {
 
         while (currentTime < simulationTime) {
 
+            // 1. Add tasks that become ready
             for (Task t : periodicTaskTemplates) {
                 if (currentTime == t.nextReadyTime) {
                     System.out.println("     | Task " + t.id + " (P:" + t.period + ", D:" + (currentTime + t.deadline)
                             + ") arrived.");
                     readyQueue.add(t.newPeriodicInstance(currentTime));
-                    t.nextReadyTime += t.period;
+                    t.nextReadyTime += t.period; // Set next arrival for the template
                 }
             }
 
+            // 2. Check for preemption
             if (runningTask != null && !readyQueue.isEmpty()
                     && edfComparator.compare(readyQueue.peek(), runningTask) < 0) {
                 System.out.println(
@@ -449,21 +513,25 @@ class EDFScheduler implements IScheduler {
                 runningTask = null;
             }
 
+            // 3. If CPU is idle, get highest priority (earliest deadline) task
             if (runningTask == null && !readyQueue.isEmpty()) {
                 runningTask = readyQueue.poll();
             }
 
+            // 4. Update context switch metric
             if (runningTask != previousTask) {
                 result.totalContextSwitches++;
                 previousTask = runningTask;
             }
 
+            // 5. Simulate one time unit
             String queueStr = readyQueue.stream().map(t -> t.id + "[" + t.absoluteDeadline + "]")
                     .collect(Collectors.joining(", "));
             if (runningTask != null) {
                 System.out.printf("%-5d| %-12s | %s%n", currentTime, "Running: " + runningTask.id, queueStr);
                 runningTask.remainingBurstTime--;
 
+                // 6. Handle task instance completion
                 if (runningTask.remainingBurstTime == 0) {
                     runningTask.completionTime = currentTime + 1;
                     int turnaround = runningTask.completionTime - runningTask.arrivalTime;
@@ -473,6 +541,7 @@ class EDFScheduler implements IScheduler {
                     result.totalWaitTime += runningTask.waitTime;
                     completedInstances.add(runningTask);
 
+                    // *** CORRECTED DEADLINE CHECK ***
                     if (runningTask.completionTime > runningTask.absoluteDeadline) {
                         result.totalDeadlineMisses++;
                         System.out.println("     | !!! DEADLINE MISS: " + runningTask.id + " completed at "
@@ -489,10 +558,12 @@ class EDFScheduler implements IScheduler {
                 result.cpuIdleTime++;
             }
 
+            // 7. Update wait time for all tasks in the ready queue
             for (Task t : readyQueue) {
                 t.waitTime++;
             }
 
+            // 8. Check for deadline misses for tasks still in queue or running
             Iterator<Task> itr = readyQueue.iterator();
             while (itr.hasNext()) {
                 Task t = itr.next();
@@ -500,19 +571,20 @@ class EDFScheduler implements IScheduler {
                     result.totalDeadlineMisses++;
                     System.out.println(
                             "     | !!! DEADLINE MISS: " + t.id + " (in queue) missed deadline " + t.absoluteDeadline);
-                    itr.remove();
+                    itr.remove(); // Remove task that missed deadline
                 }
             }
             if (runningTask != null && runningTask.absoluteDeadline == currentTime) {
                 result.totalDeadlineMisses++;
                 System.out.println("     | !!! DEADLINE MISS: " + runningTask.id + " (running) missed deadline "
                         + runningTask.absoluteDeadline);
-                runningTask = null;
+                runningTask = null; // Task fails
             }
 
             currentTime++;
         }
 
+        // Final metrics
         result.totalTasksCompleted = completedInstances.size();
         System.out.println("--- EDF Simulation Complete ---");
         System.out.printf("     Summary: Ctx Switches: %d, CPU Idle: %d, Avg Wait: %.2f, Deadlines Missed: %d%n%n",
@@ -522,8 +594,13 @@ class EDFScheduler implements IScheduler {
     }
 }
 
-// * COMPONENT 5: The Main Simulator Class (Simulator.java)
-
+/**
+ * ---------------------------------------------------------------
+ * COMPONENT 5: The Main Simulator Class (Simulator.java)
+ * ---------------------------------------------------------------
+ * This class runs the entire simulation and prints the final
+ * quantitative results table.
+ */
 public class Simulator {
     public static void main(String[] args) {
 
@@ -566,9 +643,13 @@ public class Simulator {
         IScheduler edf = new EDFScheduler();
         allResults.add(edf.runSimulation(periodicTasks, simulationTime));
 
+        // --- FINAL RESULTS TABLE ---
         printResultsTable(allResults);
     }
 
+    /**
+     * Helper function to print a clean summary table of all results.
+     */
     public static void printResultsTable(List<SimulationResult> results) {
         System.out.println(
                 "=========================================================================================================");
